@@ -920,14 +920,14 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 ++i;
             }
 
-            var newContent = RemoveAtRange(comment.Content, indicesToRemove);
+            var newContent = RemoveAtRange(ConvertTypesInCrefs(syntax).Content, indicesToRemove);
             comment = comment.WithContent(newContent);
             var newTrivia = Trivia(comment);
             newTriviaList = trivia.Replace(comments, newTrivia);
         }
         else
         {
-            newTriviaList = RemoveParameterDocumentationLines(trivia, removedParameters);
+            newTriviaList = ConvertTypesInCrefText(RemoveParameterDocumentationLines(trivia, removedParameters));
         }
 
         newTriviaList = RemovePreprocessorDirectives(newTriviaList);
@@ -1415,6 +1415,33 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         return TriviaList(kept);
     }
 
+    private static SimpleNameSyntax? GetCrefTypeName(CrefSyntax cref) => cref switch
+    {
+        NameMemberCrefSyntax { Name: SimpleNameSyntax name } => name,
+        NameMemberCrefSyntax { Name: QualifiedNameSyntax qualified } => qualified.Right,
+        NameMemberCrefSyntax { Name: AliasQualifiedNameSyntax aliasQualified } => aliasQualified.Name,
+        QualifiedCrefSyntax { Member: NameMemberCrefSyntax member } => GetCrefTypeName(member),
+        _ => null,
+    };
+
+    private static SyntaxTriviaList ConvertTypesInCrefText(SyntaxTriviaList trivia)
+    {
+        // Unparsed documentation has no symbols to resolve, so the types are recognized by name.
+        var converted = trivia.Select(t =>
+        {
+            if (!t.IsKind(SyntaxKind.SingleLineCommentTrivia))
+            {
+                return t;
+            }
+
+            var text = t.ToString();
+            var newText = Regex.Replace(text, @"(cref\s*=\s*""(?:global::)?(?:System\.Collections\.Generic\.)?I)Async(Enumera(?:ble|tor)\{[^{}""]+\}"")", "$1$2");
+            return string.Equals(text, newText, StringComparison.Ordinal) ? t : Comment(newText);
+        });
+
+        return TriviaList(converted);
+    }
+
     private static bool DocumentsRemovedParameter(string commentText, HashSet<IParameterSymbol> removedParameters)
     {
         var match = Regex.Match(commentText, @"^\s*///\s*<param\s+name\s*=\s*""([^""]+)""");
@@ -1711,6 +1738,23 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
 
         return newLeadingTrivia;
+    }
+
+    private DocumentationCommentTriviaSyntax ConvertTypesInCrefs(DocumentationCommentTriviaSyntax comment)
+    {
+        // Only the type name changes: the synchronous type shares the namespace of the asynchronous
+        // one, so the cref resolves however it was qualified.
+        var names = comment.DescendantNodes()
+            .OfType<XmlCrefAttributeSyntax>()
+            .Where(a => GetSymbol(a.Cref) is INamedTypeSymbol { IsIAsyncEnumerableOrIAsyncEnumerator: true })
+            .Select(a => GetCrefTypeName(a.Cref))
+            .OfType<GenericNameSyntax>()
+            .ToList();
+
+        return names.Count == 0
+            ? comment
+            : comment.ReplaceNodes(names, (original, _) => original.WithIdentifier(
+                Identifier(original.Identifier.LeadingTrivia, RemoveAsync(original.Identifier.ValueText), original.Identifier.TrailingTrivia)));
     }
 
     private TypeSyntax GetReturnType(TypeSyntax returnType, INamedTypeSymbol symbol) => (returnType switch
