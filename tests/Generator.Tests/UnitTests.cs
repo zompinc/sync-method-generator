@@ -917,6 +917,43 @@ public static async IAsyncEnumerable<T> WhereAsync<T>(IAsyncEnumerable<T> enumer
 }
 """.Verify(documentationMode: DocumentationMode.None);
 
+    /// <summary>Leaves an ordinary comment alone in a project which produces no documentation file.</summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public Task KeepCrefTextInOrdinaryCommentWithoutDocumentationFile() => """
+// Not documentation: <see cref="IAsyncEnumerable{T}"/>.
+/// <summary>
+/// Reads an <see cref="IAsyncEnumerable{T}"/>.
+/// </summary>
+[Zomp.SyncMethodGenerator.CreateSyncVersion]
+public static async Task ReadAsync<T>(IAsyncEnumerable<T> enumerable)
+{
+    await foreach (var item in enumerable)
+    {
+    }
+}
+""".Verify(documentationMode: DocumentationMode.None);
+
+    /// <summary>Keeps a cref to a type of the project's own which shares the name.</summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public Task KeepCrefToOwnIAsyncEnumerableWithoutDocumentationFile() => """
+/// <summary>A type which only shares its name with the asynchronous enumerable.</summary>
+/// <typeparam name="T">The type of the value.</typeparam>
+public interface IAsyncEnumerable<T>
+{
+}
+
+/// <summary>
+/// Takes an <see cref="IAsyncEnumerable{T}"/>.
+/// </summary>
+[Zomp.SyncMethodGenerator.CreateSyncVersion]
+public static async Task TakeAsync<T>(IAsyncEnumerable<T> value)
+{
+    await Task.CompletedTask;
+}
+""".Verify(documentationMode: DocumentationMode.None);
+
     [Fact]
     public Task VerifyParamHandling() => $$"""
 static byte[] HelperMethod(params int[] myParams) => null;
