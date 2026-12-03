@@ -927,7 +927,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
         else
         {
-            newTriviaList = ConvertTypesInCrefText(RemoveParameterDocumentationLines(trivia, removedParameters));
+            newTriviaList = ConvertTypesInCrefText(RemoveParameterDocumentationLines(trivia, removedParameters), node.SpanStart);
         }
 
         newTriviaList = RemovePreprocessorDirectives(newTriviaList);
@@ -1424,24 +1424,6 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         _ => null,
     };
 
-    private static SyntaxTriviaList ConvertTypesInCrefText(SyntaxTriviaList trivia)
-    {
-        // Unparsed documentation has no symbols to resolve, so the types are recognized by name.
-        var converted = trivia.Select(t =>
-        {
-            if (!t.IsKind(SyntaxKind.SingleLineCommentTrivia))
-            {
-                return t;
-            }
-
-            var text = t.ToString();
-            var newText = Regex.Replace(text, @"(cref\s*=\s*""(?:global::)?(?:System\.Collections\.Generic\.)?I)Async(Enumera(?:ble|tor)\{[^{}""]+\}"")", "$1$2");
-            return string.Equals(text, newText, StringComparison.Ordinal) ? t : Comment(newText);
-        });
-
-        return TriviaList(converted);
-    }
-
     private static bool DocumentsRemovedParameter(string commentText, HashSet<IParameterSymbol> removedParameters)
     {
         var match = Regex.Match(commentText, @"^\s*///\s*<param\s+name\s*=\s*""([^""]+)""");
@@ -1738,6 +1720,59 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
 
         return newLeadingTrivia;
+    }
+
+    /// <summary>
+    /// Converts crefs to the asynchronous enumeration types, working on the comment text rather
+    /// than on a parsed documentation comment.
+    /// </summary>
+    /// <remarks>
+    /// This is best effort, and narrower than the parsed path: only a double quoted cref with
+    /// <c>{T}</c> type arguments, unqualified or qualified with <c>System.Collections.Generic</c>,
+    /// is recognized. An unqualified name is converted only when it resolves to the asynchronous
+    /// type where the method is declared, so a type of the project's own keeps its cref.
+    /// </remarks>
+    /// <param name="trivia">Leading trivia of the method.</param>
+    /// <param name="position">Where the method is declared in the original tree.</param>
+    /// <returns>The trivia with the crefs converted.</returns>
+    private SyntaxTriviaList ConvertTypesInCrefText(SyntaxTriviaList trivia, int position)
+    {
+        var converted = trivia.Select(t =>
+        {
+            var text = t.ToString();
+
+            // Ordinary comments share the trivia kind, but are not documentation.
+            if (!t.IsKind(SyntaxKind.SingleLineCommentTrivia) || !text.StartsWith("///", StringComparison.Ordinal))
+            {
+                return t;
+            }
+
+            var newText = Regex.Replace(
+                text,
+                @"(cref\s*=\s*""(global::)?(System\.Collections\.Generic\.)?I)Async(Enumera(?:ble|tor))(\{[^{}""]+\}"")",
+                m => NamesAsyncEnumerationType(m, position) ? m.Groups[1].Value + m.Groups[4].Value + m.Groups[5].Value : m.Value);
+            return string.Equals(text, newText, StringComparison.Ordinal) ? t : Comment(newText);
+        });
+
+        return TriviaList(converted);
+    }
+
+    private bool NamesAsyncEnumerationType(Match match, int position)
+    {
+        if (match.Groups[3].Success)
+        {
+            return true;
+        }
+
+        // global:: without the namespace names a type in the global namespace.
+        if (match.Groups[2].Success)
+        {
+            return false;
+        }
+
+        return SemanticModel.LookupSymbols(position, name: "IAsync" + match.Groups[4].Value)
+            .OfType<INamedTypeSymbol>()
+            .FirstOrDefault(s => s.Arity == 1) is { IsIAsyncEnumerableOrIAsyncEnumerator: true };
     }
 
     private DocumentationCommentTriviaSyntax ConvertTypesInCrefs(DocumentationCommentTriviaSyntax comment)
