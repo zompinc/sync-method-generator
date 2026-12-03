@@ -878,6 +878,45 @@ public async Task<int> CountAsync(Stream input)
 }
 """.Verify();
 
+    /// <summary>Documentation of a synchronized method names the types that method uses.</summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public Task ConvertTypesInDocumentationCrefs() => """
+/// <summary>
+/// Filters an <see cref="IAsyncEnumerable{T}"/> with an <see cref="IAsyncEnumerator{T}"/>.
+/// </summary>
+/// <typeparam name="T">The type of the elements.</typeparam>
+/// <param name="enumerable">An <see cref="System.Collections.Generic.IAsyncEnumerable{T}"/> to filter.</param>
+/// <param name="ct">A <see cref="CancellationToken"/> to observe.</param>
+/// <returns>An <see cref="IAsyncEnumerable{T}"/> of the values which were kept.</returns>
+[Zomp.SyncMethodGenerator.CreateSyncVersion]
+public static async IAsyncEnumerable<T> WhereAsync<T>(IAsyncEnumerable<T> enumerable, [EnumeratorCancellation] CancellationToken ct = default)
+{
+    await foreach (var item in enumerable)
+    {
+        yield return item;
+    }
+}
+""".Verify();
+
+    /// <summary>Converts crefs in a project which produces no documentation file.</summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public Task ConvertTypesInDocumentationCrefsWithoutDocumentationFile() => """
+/// <summary>
+/// Filters an <see cref="IAsyncEnumerable{T}"/>.
+/// </summary>
+/// <param name="enumerable">An <see cref="IAsyncEnumerable{T}"/> to filter.</param>
+[Zomp.SyncMethodGenerator.CreateSyncVersion]
+public static async IAsyncEnumerable<T> WhereAsync<T>(IAsyncEnumerable<T> enumerable)
+{
+    await foreach (var item in enumerable)
+    {
+        yield return item;
+    }
+}
+""".Verify(documentationMode: DocumentationMode.None);
+
     [Fact]
     public Task VerifyParamHandling() => $$"""
 static byte[] HelperMethod(params int[] myParams) => null;
