@@ -193,6 +193,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # required to create the tag and GitHub Release
+      id-token: write # required for NuGet trusted publishing
 
     steps:
       - name: Set path for nektos/act
@@ -218,9 +219,19 @@ jobs:
         if: ${{ env.MYGET_PUSH_KEY != '' }}
         run: dotnet nuget push *.nupkg -s https://www.myget.org/F/zomp-sync-method-generator/api/v3/index.json -k ${{ secrets.MYGET_PUSH_KEY }}
 
+      # Trusted publishing: the workflow's OIDC token is exchanged for an API key which lives for
+      # an hour, so there is no long-lived key to store or renew. The policy which allows this is
+      # set up on nuget.org for this repository and workflow file, owned by the Zomp organization.
+      - name: NuGet login
+        id: nuget-login
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' }}
+        uses: NuGet/login@v1
+        with:
+          user: virzak
+
       - name: Push to NuGet
         if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' }}
-        run: dotnet nuget push *.nupkg -s https://api.nuget.org/v3/index.json -k ${{ secrets.NUGET_PUSH_KEY }}
+        run: dotnet nuget push *.nupkg -s https://api.nuget.org/v3/index.json -k ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
 
       # Prepared but not announced. NuGet has accepted the upload at this point and nothing
       # more; it still validates the signature and scans the package, and a package whose
