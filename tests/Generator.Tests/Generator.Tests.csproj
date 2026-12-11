@@ -25,7 +25,10 @@
     </PackageReference>
     <PackageReference Include="Verify.XUnit" />
     <PackageReference Include="Verify.SourceGenerators" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" Pack="false" />
+    <!-- The tests compile with the newest compiler, so they can use the newest syntax. The
+         generator itself stays on the lowest Roslyn it supports, pinned in Directory.Packages.props;
+         NU1608 is that pin, which binds consumers of the package and not these tests. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" VersionOverride="5.12.0" NoWarn="NU1608" PrivateAssets="all" Pack="false" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
