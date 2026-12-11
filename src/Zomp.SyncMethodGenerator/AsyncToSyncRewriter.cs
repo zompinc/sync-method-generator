@@ -2299,7 +2299,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 var exits = new LoopExitWalker(MethodsWhichNeverReturn(loop.Statement));
                 exits.Visit(body);
 
-                if (!exits.Breaks && !exits.Jumps && !exits.LeavesMethod)
+                if (!exits.Breaks && !exits.Jumps && !exits.LeavesMethod && !exits.LeavesOuterStatement)
                 {
                     diagnostics.Add(ReportedDiagnostic.Create(EndlessLoop, loop.WhileKeyword.GetLocation(), loop.Condition.ToString()));
                 }

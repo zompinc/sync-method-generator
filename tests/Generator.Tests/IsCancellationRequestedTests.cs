@@ -113,6 +113,18 @@ outer: for (var i = 0; i < 2; i++)
 """.Verify(sourceType: SourceType.MethodBody);
 
     [Fact]
+    public Task CSharp_15_BreakToInnerLabelStaysInLoop() => """
+while (!ct.IsCancellationRequested)
+{
+    await Task.Delay(120000, ct);
+    inner: foreach (var item in new[] { 1 })
+    {
+        break inner;
+    }
+}
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
     public Task BreakInsideSwitchStaysInLoop() => """
 while (!ct.IsCancellationRequested)
 {
