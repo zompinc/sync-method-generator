@@ -7,8 +7,8 @@ namespace Zomp.SyncMethodGenerator.Helpers;
 /// <param name="methodsWhichNeverReturn">Names of the methods whose calls never return.</param>
 internal sealed class LoopExitWalker(ISet<string> methodsWhichNeverReturn) : CSharpSyntaxWalker
 {
+    private readonly HashSet<string> labelsInside = [];
     private int nestedBreakTargets;
-    private SyntaxNode? root;
 
     /// <summary>
     /// Gets a value indicating whether a <c>break</c> leaves the loop.
@@ -33,18 +33,21 @@ internal sealed class LoopExitWalker(ISet<string> methodsWhichNeverReturn) : CSh
     public bool LeavesOuterStatement { get; private set; }
 
     /// <inheritdoc/>
-    public override void Visit(SyntaxNode? node)
+    public override void VisitLabeledStatement(LabeledStatementSyntax node)
     {
-        root ??= node;
-        base.Visit(node);
+        // C# forbids a label which repeats one around it, so the name can simply be removed again.
+        labelsInside.Add(node.Identifier.ValueText);
+        base.VisitLabeledStatement(node);
+        labelsInside.Remove(node.Identifier.ValueText);
     }
 
     /// <inheritdoc/>
     public override void VisitBreakStatement(BreakStatementSyntax node)
     {
+        // A label the walk has not entered belongs to a statement around the loop.
         if (GetLabel(node) is { } label)
         {
-            LeavesOuterStatement |= !IsLabeledWithinRoot(node, label);
+            LeavesOuterStatement |= !labelsInside.Contains(label);
         }
         else
         {
@@ -57,7 +60,7 @@ internal sealed class LoopExitWalker(ISet<string> methodsWhichNeverReturn) : CSh
     {
         if (GetLabel(node) is { } label)
         {
-            LeavesOuterStatement |= !IsLabeledWithinRoot(node, label);
+            LeavesOuterStatement |= !labelsInside.Contains(label);
         }
     }
 
@@ -140,24 +143,6 @@ internal sealed class LoopExitWalker(ISet<string> methodsWhichNeverReturn) : CSh
     /// </summary>
     private static string? GetLabel(StatementSyntax jump)
         => jump.ChildNodes().OfType<IdentifierNameSyntax>().FirstOrDefault()?.Identifier.ValueText;
-
-    private bool IsLabeledWithinRoot(SyntaxNode jump, string label)
-    {
-        foreach (var ancestor in jump.Ancestors())
-        {
-            if (ancestor is LabeledStatementSyntax labeled && labeled.Identifier.ValueText == label)
-            {
-                return true;
-            }
-
-            if (ancestor == root)
-            {
-                break;
-            }
-        }
-
-        return false;
-    }
 
     private void VisitBreakTarget<TNode>(TNode node, Action<TNode> visit)
     {
