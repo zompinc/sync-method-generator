@@ -79,6 +79,52 @@ Console.WriteLine("Stopped");
 """.Verify(sourceType: SourceType.MethodBody);
 
     [Fact]
+    public Task CSharp_15_ContinueOuterLeavesLoop() => """
+outer: foreach (var item in new[] { 1, -1 })
+{
+    while (!ct.IsCancellationRequested)
+    {
+        await Task.Delay(120000, ct);
+        if (item < 0)
+        {
+            continue outer;
+        }
+    }
+
+    Console.WriteLine(item);
+}
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
+    public Task CSharp_15_BreakOuterFromNestedLoopLeavesLoop() => """
+outer: for (var i = 0; i < 2; i++)
+{
+    while (!ct.IsCancellationRequested)
+    {
+        await Task.Delay(120000, ct);
+        foreach (var item in new[] { i })
+        {
+            break outer;
+        }
+    }
+
+    Console.WriteLine(i);
+}
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
+    public Task CSharp_15_BreakToInnerLabelStaysInLoop() => """
+while (!ct.IsCancellationRequested)
+{
+    await Task.Delay(120000, ct);
+    inner: foreach (var item in new[] { 1 })
+    {
+        break inner;
+    }
+}
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
     public Task BreakInsideSwitchStaysInLoop() => """
 while (!ct.IsCancellationRequested)
 {

@@ -8,6 +8,7 @@ namespace Zomp.SyncMethodGenerator.Helpers;
 internal sealed class LoopExitWalker(ISet<string> methodsWhichNeverReturn) : CSharpSyntaxWalker
 {
     private int nestedBreakTargets;
+    private SyntaxNode? root;
 
     /// <summary>
     /// Gets a value indicating whether a <c>break</c> leaves the loop.
@@ -25,8 +26,40 @@ internal sealed class LoopExitWalker(ISet<string> methodsWhichNeverReturn) : CSh
     /// </summary>
     public bool LeavesMethod { get; private set; }
 
+    /// <summary>
+    /// Gets a value indicating whether a labeled <c>break</c> or <c>continue</c> names a statement
+    /// around the loop. It leaves the loop, but does not reach the statements after it.
+    /// </summary>
+    public bool LeavesOuterStatement { get; private set; }
+
     /// <inheritdoc/>
-    public override void VisitBreakStatement(BreakStatementSyntax node) => Breaks |= nestedBreakTargets == 0;
+    public override void Visit(SyntaxNode? node)
+    {
+        root ??= node;
+        base.Visit(node);
+    }
+
+    /// <inheritdoc/>
+    public override void VisitBreakStatement(BreakStatementSyntax node)
+    {
+        if (GetLabel(node) is { } label)
+        {
+            LeavesOuterStatement |= !IsLabeledWithinRoot(node, label);
+        }
+        else
+        {
+            Breaks |= nestedBreakTargets == 0;
+        }
+    }
+
+    /// <inheritdoc/>
+    public override void VisitContinueStatement(ContinueStatementSyntax node)
+    {
+        if (GetLabel(node) is { } label)
+        {
+            LeavesOuterStatement |= !IsLabeledWithinRoot(node, label);
+        }
+    }
 
     /// <inheritdoc/>
     public override void VisitGotoStatement(GotoStatementSyntax node) => Jumps = true;
@@ -98,6 +131,32 @@ internal sealed class LoopExitWalker(ISet<string> methodsWhichNeverReturn) : CSh
     /// <inheritdoc/>
     public override void VisitLocalFunctionStatement(LocalFunctionStatementSyntax node)
     {
+    }
+
+    /// <summary>
+    /// Gets the label a C# 15 <c>break</c> or <c>continue</c> names, if any. Its <c>Name</c>
+    /// property is read as a child node because the generator builds against a Roslyn which
+    /// predates the syntax.
+    /// </summary>
+    private static string? GetLabel(StatementSyntax jump)
+        => jump.ChildNodes().OfType<IdentifierNameSyntax>().FirstOrDefault()?.Identifier.ValueText;
+
+    private bool IsLabeledWithinRoot(SyntaxNode jump, string label)
+    {
+        foreach (var ancestor in jump.Ancestors())
+        {
+            if (ancestor is LabeledStatementSyntax labeled && labeled.Identifier.ValueText == label)
+            {
+                return true;
+            }
+
+            if (ancestor == root)
+            {
+                break;
+            }
+        }
+
+        return false;
     }
 
     private void VisitBreakTarget<TNode>(TNode node, Action<TNode> visit)
