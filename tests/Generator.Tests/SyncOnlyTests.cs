@@ -287,6 +287,35 @@ await Task.CompletedTask;
 """.Verify(sourceType: SourceType.MethodBody);
 
     [Fact]
+    public Task SwitchExpressionArm() => """
+        var kind = 0;
+        _ = kind switch
+        {
+#if SYNC_ONLY
+            0 => "sync",
+#else
+            0 => await Task.FromResult("async"),
+#endif
+            _ => "other",
+        };
+        _ = kind switch
+        {
+#if SYNC_ONLY
+            1 => "sync only",
+#endif
+            _ => "other",
+        };
+        _ = kind switch
+        {
+            0 => "first",
+#if !SYNC_ONLY
+            1 => await Task.FromResult("async only"),
+#endif
+            _ => "other",
+        };
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
     public Task SyncOnlyArgument() => """
         _ = new UTF8Encoding(
 #if SYNC_ONLY
