@@ -228,6 +228,37 @@ namespace Custom
 }
 """.Verify(sourceType: SourceType.Full);
 
+    // A polyfill supplies the asynchronous method as an extension, as one does
+    // Stream.DisposeAsync on .NET Framework, while the synchronous method is the type's own.
+    [Fact]
+    public Task ExtensionPolyfillOfInstanceMethod() => """
+namespace Test;
+
+public sealed class Resource : IDisposable
+{
+    public void Dispose() { }
+
+    public void Write(byte[] bytes) { }
+}
+
+public static class ResourcePolyfills
+{
+    public static ValueTask DisposeAsync(this Resource resource) => default;
+
+    public static Task WriteAsync(this Resource resource, byte[] bytes, CancellationToken ct) => Task.CompletedTask;
+}
+
+partial class Class
+{
+    [Zomp.SyncMethodGenerator.CreateSyncVersion]
+    public async Task CloseAsync(Resource resource, byte[] bytes, CancellationToken ct)
+    {
+        await resource.WriteAsync(bytes, ct);
+        await resource.DisposeAsync();
+    }
+}
+""".Verify(sourceType: SourceType.Full);
+
 #if NET8_0_OR_GREATER
     [Fact]
     public Task CSharp_14_ExtensionCallingAnotherExtension() => """
