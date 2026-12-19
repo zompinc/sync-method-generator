@@ -38,6 +38,29 @@ private async Task ReadAsMemoryAsync(Stream stream, byte[] sampleBytes, Cancella
     => await stream.ReadAsync(sampleBytes.AsMemory(0, 123), ct).ConfigureAwait(false);
 """.Verify();
 
+    // An array overload is only one taking the array, offset and count in that order: a params
+    // overload would bind the same arguments to something else entirely.
+    [Fact]
+    public Task MemoryToSpanBesideParams() => """
+namespace Test;
+
+public class Sink
+{
+    public void Write(ReadOnlySpan<byte> buffer) { }
+
+    public void Write(params object[] items) { }
+
+    public ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) => default;
+}
+
+public partial class Class
+{
+    [CreateSyncVersion]
+    public async Task CopyAsync(Sink sink, byte[] bytes, int count, CancellationToken ct)
+        => await sink.WriteAsync(bytes.AsMemory(0, count), ct).ConfigureAwait(false);
+}
+""".Verify(sourceType: SourceType.Full);
+
     // A receiver with only the array overloads, as Stream on .NET Framework, its Memory
     // overloads supplied by extensions: the span the argument becomes has nothing to bind to.
     [Fact]
