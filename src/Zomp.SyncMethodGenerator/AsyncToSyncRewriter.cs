@@ -633,6 +633,20 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             return UnwrapExtension(@base, changeMemoryToSpan, methodSymbol, memberAccess.Expression, extensionBlockContainer);
         }
 
+        // Handle an extension standing in for a method of the receiver's own type, as a polyfill
+        // of Stream.DisposeAsync does: its class has no synchronous method, the receiver's type does.
+        if (reducedFromExtensionMethod is not null
+            && !changeMemoryToSpan
+            && memberAccess.Name is IdentifierNameSyntax
+            && node.Expression is MemberAccessExpressionSyntax { Expression: { } originalReceiver }
+            && reducedFromExtensionMethod.Name.EndsWithAsync()
+            && RemoveAsync(reducedFromExtensionMethod.Name) is { } instanceName
+            && reducedFromExtensionMethod.ContainingType.GetMembers(instanceName).IsEmpty
+            && HasInstanceMethod(originalReceiver, instanceName))
+        {
+            return @base.WithExpression(memberAccess.WithName(IdentifierName(instanceName)));
+        }
+
         // Handle all other extension methods eg. arr.First()
         if (reducedFromExtensionMethod is not null)
         {
@@ -1914,6 +1928,11 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             : enumerableMembers.Contains(newName) ? Global("System.Linq.Enumerable")
             : null;
     }
+
+    private bool HasInstanceMethod(ExpressionSyntax receiver, string name)
+        => SemanticModel.GetTypeInfo(receiver).Type is { } receiverType
+        && SemanticModel.LookupSymbols(receiver.SpanStart, receiverType, name)
+            .Any(static s => s is IMethodSymbol { IsStatic: false });
 
     private InvocationExpressionSyntax UnwrapExtension(InvocationExpressionSyntax ies, bool changeMemoryToSpan, IMethodSymbol reducedFrom, ExpressionSyntax expression, INamedTypeSymbol? container = null)
     {
