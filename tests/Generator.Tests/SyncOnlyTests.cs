@@ -316,6 +316,57 @@ await Task.CompletedTask;
 """.Verify(sourceType: SourceType.MethodBody);
 
     [Fact]
+    public Task SwitchExpressionArmNestedDirective() => """
+        var kind = 0;
+        _ = kind switch
+        {
+            // Before the sync arm
+#if SYNC_ONLY
+#if EXTRA
+            1 => "sync extra",
+#endif
+#endif
+            _ => "other",
+        };
+        _ = kind switch
+        {
+#if !EXTRA
+#if !SYNC_ONLY
+            1 => await Task.FromResult("async extra"),
+#endif
+#endif
+            _ => "other",
+        };
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
+    public Task SwitchExpressionArmSplitDirective() => """
+        var kind = 0;
+        _ = kind switch
+        {
+            0 =>
+#if !EXTRA
+                "a",
+#else
+                "b",
+#endif
+            _ => "c",
+        };
+        _ = kind switch
+        {
+            0 =>
+#if !EXTRA
+                "a",
+#elif OTHER
+                "b",
+#else
+                "c",
+#endif
+            _ => "d",
+        };
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
     public Task SyncOnlyArgument() => """
         _ = new UTF8Encoding(
 #if SYNC_ONLY
