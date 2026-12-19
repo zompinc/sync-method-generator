@@ -724,14 +724,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
     /// <inheritdoc/>
     public override SyntaxNode? VisitImplicitObjectCreationExpression(ImplicitObjectCreationExpressionSyntax node)
-    {
-        var @base = base.VisitImplicitObjectCreationExpression(node);
-        var symbol = GetSymbol(node);
-
-        // The argument is taken from the rewritten node, so that what is inside it is rewritten too.
-        return @base is BaseObjectCreationExpressionSyntax visited
-            && TryReplaceObjectCreation(visited, symbol, out var replacement) ? replacement : @base;
-    }
+        => ReplaceObjectCreation(node, base.VisitImplicitObjectCreationExpression(node));
 
     public override SyntaxNode? VisitReturnStatement(ReturnStatementSyntax node)
     {
@@ -777,14 +770,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
     /// <inheritdoc/>
     public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
-    {
-        var @base = base.VisitObjectCreationExpression(node);
-        var symbol = GetSymbol(node);
-
-        // The argument is taken from the rewritten node, so that what is inside it is rewritten too.
-        return @base is BaseObjectCreationExpressionSyntax visited
-            && TryReplaceObjectCreation(visited, symbol, out var replacement) ? replacement : @base;
-    }
+        => ReplaceObjectCreation(node, base.VisitObjectCreationExpression(node));
 
     public override SyntaxNode? VisitIfStatement(IfStatementSyntax node)
     {
@@ -1025,7 +1011,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
         static bool IsSyncOnlyIf(SyntaxTrivia t)
             => t.GetStructure() is IfDirectiveTriviaSyntax { Condition: var condition }
-            && condition.DescendantNodesAndSelf().Any(static n => n is IdentifierNameSyntax { Identifier.ValueText: SyncOnly });
+            && GetDirectiveType(condition) != SyncOnlyDirectiveType.None;
 
         if (!node.Arms.Any(static a => a.GetLeadingTrivia().Any(IsSyncOnlyIf))
             && !node.CloseBraceToken.LeadingTrivia.Any(IsSyncOnlyIf))
@@ -1039,6 +1025,19 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         // Directives of dropped arms, which still pair with directives elsewhere.
         var pending = new List<SyntaxTrivia>();
 
+        // Adds an arm, after a comma if the previous arm has none, with the trivia before it.
+        void AddArm(SyntaxNode arm, List<SyntaxTrivia> before)
+        {
+            if (items.Count > 0 && items[^1].IsNode)
+            {
+                items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
+            }
+
+            items.Add(arm.WithLeadingTrivia(TriviaList([.. pending, .. before, .. arm.GetLeadingTrivia()])));
+            pending.Clear();
+            before.Clear();
+        }
+
         // Returns the trivia which is not part of a SYNC_ONLY directive, after adding the arms
         // the SYNC_ONLY regions in it contain.
         List<SyntaxTrivia> AddSyncOnlyArms(SyntaxTriviaList trivia)
@@ -1049,24 +1048,15 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 var parsed = ParseExpression($"_ switch {{\n{text}\n}}") as SwitchExpressionSyntax;
                 foreach (var item in parsed?.Arms.GetWithSeparators() ?? default)
                 {
-                    var added = item;
-                    if (item.IsNode)
+                    if (item.AsNode() is { } arm)
                     {
-                        if (items.Count > 0 && items[^1].IsNode)
-                        {
-                            items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
-                        }
-
                         // The trivia before the SYNC_ONLY region stays before its first arm.
-                        if (pending.Count > 0 || kept.Count > 0)
-                        {
-                            added = item.WithLeadingTrivia(TriviaList([.. pending, .. kept, .. item.GetLeadingTrivia()]));
-                            pending.Clear();
-                            kept.Clear();
-                        }
+                        AddArm(arm, kept);
                     }
-
-                    items.Add(added);
+                    else
+                    {
+                        items.Add(item);
+                    }
                 }
             });
 
@@ -1084,13 +1074,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 continue;
             }
 
-            if (items.Count > 0 && items[^1].IsNode)
-            {
-                items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
-            }
-
-            items.Add(@base.Arms[i].WithLeadingTrivia(TriviaList([.. pending, .. kept])));
-            pending.Clear();
+            AddArm(@base.Arms[i].WithoutLeadingTrivia(), kept);
             if (i < @base.Arms.SeparatorCount)
             {
                 items.Add(@base.Arms.GetSeparator(i));
@@ -1782,6 +1766,20 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             _ => false,
         };
 
+    private static SyncOnlyDirectiveType GetDirectiveType(ExpressionSyntax condition) => condition switch
+    {
+        IdentifierNameSyntax { Identifier.ValueText: SyncOnly } => SyncOnlyDirectiveType.SyncOnly,
+        PrefixUnaryExpressionSyntax { Operand: IdentifierNameSyntax { Identifier.ValueText: SyncOnly }, OperatorToken.RawKind: (int)SyntaxKind.ExclamationToken } => SyncOnlyDirectiveType.NotSyncOnly,
+        PrefixUnaryExpressionSyntax pue => GetDirectiveType(pue.Operand),
+        ParenthesizedExpressionSyntax pe => GetDirectiveType(pe.Expression),
+        BinaryExpressionSyntax be
+            => GetDirectiveType(be.Left) == SyncOnlyDirectiveType.None
+            && GetDirectiveType(be.Right) == SyncOnlyDirectiveType.None
+            ? SyncOnlyDirectiveType.None
+            : SyncOnlyDirectiveType.Invalid,
+        _ => SyncOnlyDirectiveType.None,
+    };
+
     private static bool TryReplaceObjectCreation(BaseObjectCreationExpressionSyntax node, ISymbol? symbol, out SyntaxNode? replacement)
     {
         if (symbol is IMethodSymbol { ReceiverType: INamedTypeSymbol { IsValueTask: true, IsGenericType: true } }
@@ -2142,6 +2140,13 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     private TypeSyntax MaybeNullableType(TypeSyntax argumentTypeExpr, bool isValueType = false)
         => disableNullable && !isValueType ? argumentTypeExpr : NullableType(argumentTypeExpr);
 
+    // The argument is taken from the rewritten node, so that what is inside it is rewritten too.
+    private SyntaxNode? ReplaceObjectCreation(BaseObjectCreationExpressionSyntax node, SyntaxNode? @base)
+        => @base is BaseObjectCreationExpressionSyntax visited
+            && TryReplaceObjectCreation(visited, GetSymbol(node), out var replacement)
+                ? replacement
+                : @base;
+
     private void ProcessTrivia(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack, List<SyntaxTrivia> triviaList, Action<MemberDeclarationSyntax> process)
         => ProcessDirectives(syntaxTriviaList, directiveStack, triviaList, text =>
         {
@@ -2153,22 +2158,10 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
     private void ProcessDirectives(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack, List<SyntaxTrivia> triviaList, Action<string> processSyncOnlyText)
     {
-        static SyncOnlyDirectiveType GetDirectiveType(ExpressionSyntax condition) => condition switch
-        {
-            IdentifierNameSyntax { Identifier.ValueText: SyncOnly } => SyncOnlyDirectiveType.SyncOnly,
-            PrefixUnaryExpressionSyntax { Operand: IdentifierNameSyntax { Identifier.ValueText: SyncOnly }, OperatorToken.RawKind: (int)SyntaxKind.ExclamationToken } => SyncOnlyDirectiveType.NotSyncOnly,
-            PrefixUnaryExpressionSyntax pue => GetDirectiveType(pue.Operand),
-            ParenthesizedExpressionSyntax pe => GetDirectiveType(pe.Expression),
-            BinaryExpressionSyntax be
-                => GetDirectiveType(be.Left) == SyncOnlyDirectiveType.None
-                && GetDirectiveType(be.Right) == SyncOnlyDirectiveType.None
-                ? SyncOnlyDirectiveType.None
-                : SyncOnlyDirectiveType.Invalid,
-            _ => SyncOnlyDirectiveType.None,
-        };
-
         // Remembers if the last #if was SYNC_ONLY
         var ifDirectives = directiveStack.Stack;
+
+        bool InsideSyncOnlyIf() => ifDirectives.Count > 0 && ifDirectives.Peek();
 
         foreach (var trivia in syntaxTriviaList)
         {
@@ -2212,7 +2205,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             if (trivia.IsKind(SyntaxKind.ElseDirectiveTrivia))
             {
-                if (ifDirectives.Count == 0 || !ifDirectives.Peek())
+                if (!InsideSyncOnlyIf())
                 {
                     triviaList.Add(trivia);
                     continue;
@@ -2243,7 +2236,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             if (trivia.IsKind(SyntaxKind.ElifDirectiveTrivia))
             {
-                if (ifDirectives.Count == 0 || !ifDirectives.Peek())
+                if (!InsideSyncOnlyIf())
                 {
                     triviaList.Add(trivia);
                 }
