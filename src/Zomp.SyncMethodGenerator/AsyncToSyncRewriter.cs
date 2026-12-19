@@ -1013,6 +1013,97 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         };
     }
 
+    /// <summary>
+    /// Processes SYNC_ONLY directives between the arms of a switch expression: arms in a
+    /// SYNC_ONLY region are added, and arms in a !SYNC_ONLY region, or in the #else of a
+    /// SYNC_ONLY one, are dropped.
+    /// </summary>
+    /// <inheritdoc/>
+    public override SyntaxNode? VisitSwitchExpression(SwitchExpressionSyntax node)
+    {
+        var @base = (SwitchExpressionSyntax)base.VisitSwitchExpression(node)!;
+
+        static bool IsSyncOnlyIf(SyntaxTrivia t)
+            => t.GetStructure() is IfDirectiveTriviaSyntax { Condition: var condition }
+            && condition.DescendantNodesAndSelf().Any(static n => n is IdentifierNameSyntax { Identifier.ValueText: SyncOnly });
+
+        if (!node.Arms.Any(static a => a.GetLeadingTrivia().Any(IsSyncOnlyIf))
+            && !node.CloseBraceToken.LeadingTrivia.Any(IsSyncOnlyIf))
+        {
+            return @base;
+        }
+
+        var directiveStack = new DirectiveStack();
+        var items = new List<SyntaxNodeOrToken>();
+
+        // Directives of dropped arms, which still pair with directives elsewhere.
+        var pending = new List<SyntaxTrivia>();
+
+        // Returns the trivia which is not part of a SYNC_ONLY directive, after adding the arms
+        // the SYNC_ONLY regions in it contain.
+        List<SyntaxTrivia> AddSyncOnlyArms(SyntaxTriviaList trivia)
+        {
+            var kept = new List<SyntaxTrivia>();
+            ProcessDirectives(trivia, directiveStack, kept, text =>
+            {
+                var parsed = ParseExpression($"_ switch {{\n{text}\n}}") as SwitchExpressionSyntax;
+                foreach (var item in parsed?.Arms.GetWithSeparators() ?? default)
+                {
+                    var added = item;
+                    if (item.IsNode)
+                    {
+                        if (items.Count > 0 && items[^1].IsNode)
+                        {
+                            items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
+                        }
+
+                        // The trivia before the SYNC_ONLY region stays before its first arm.
+                        if (pending.Count > 0 || kept.Count > 0)
+                        {
+                            added = item.WithLeadingTrivia(TriviaList([.. pending, .. kept, .. item.GetLeadingTrivia()]));
+                            pending.Clear();
+                            kept.Clear();
+                        }
+                    }
+
+                    items.Add(added);
+                }
+            });
+
+            return kept;
+        }
+
+        for (var i = 0; i < node.Arms.Count; ++i)
+        {
+            var kept = AddSyncOnlyArms(node.Arms[i].GetLeadingTrivia());
+
+            // An arm of a !SYNC_ONLY region, or of the #else of a SYNC_ONLY one, is not synchronous.
+            if (directiveStack.IsSyncOnly == false)
+            {
+                pending.AddRange(kept.Where(static t => t.IsDirective));
+                continue;
+            }
+
+            if (items.Count > 0 && items[^1].IsNode)
+            {
+                items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
+            }
+
+            items.Add(@base.Arms[i].WithLeadingTrivia(TriviaList([.. pending, .. kept])));
+            pending.Clear();
+            if (i < @base.Arms.SeparatorCount)
+            {
+                items.Add(@base.Arms.GetSeparator(i));
+            }
+        }
+
+        var closeBraceTrivia = AddSyncOnlyArms(node.CloseBraceToken.LeadingTrivia);
+
+        return @base
+            .WithArms(SeparatedList<SwitchExpressionArmSyntax>(items))
+            .WithCloseBraceToken(@base.CloseBraceToken.WithLeadingTrivia(TriviaList([.. pending, .. closeBraceTrivia])));
+    }
+
     public override SyntaxNode? VisitArgumentList(ArgumentListSyntax node)
     {
         ImmutableArray<IParameterSymbol>? nullableParameters = null;
@@ -2052,6 +2143,15 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         => disableNullable && !isValueType ? argumentTypeExpr : NullableType(argumentTypeExpr);
 
     private void ProcessTrivia(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack, List<SyntaxTrivia> triviaList, Action<MemberDeclarationSyntax> process)
+        => ProcessDirectives(syntaxTriviaList, directiveStack, triviaList, text =>
+        {
+            foreach (var m in ParseCompilationUnit(text).Members)
+            {
+                process(m);
+            }
+        });
+
+    private void ProcessDirectives(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack, List<SyntaxTrivia> triviaList, Action<string> processSyncOnlyText)
     {
         static SyncOnlyDirectiveType GetDirectiveType(ExpressionSyntax condition) => condition switch
         {
@@ -2112,7 +2212,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             if (trivia.IsKind(SyntaxKind.ElseDirectiveTrivia))
             {
-                if (ifDirectives.Count > 0 && !ifDirectives.Peek())
+                if (ifDirectives.Count == 0 || !ifDirectives.Peek())
                 {
                     triviaList.Add(trivia);
                     continue;
@@ -2143,7 +2243,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             if (trivia.IsKind(SyntaxKind.ElifDirectiveTrivia))
             {
-                if (!ifDirectives.Peek())
+                if (ifDirectives.Count == 0 || !ifDirectives.Peek())
                 {
                     triviaList.Add(trivia);
                 }
@@ -2159,14 +2259,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             if (trivia.IsKind(SyntaxKind.DisabledTextTrivia) && directiveStack.IsSyncOnly == true)
             {
-                var statementsText = trivia.ToString();
-                var compilation = ParseCompilationUnit(statementsText);
-
-                foreach (var m in compilation.Members)
-                {
-                    process(m);
-                }
-
+                processSyncOnlyText(trivia.ToString());
                 continue;
             }
 
