@@ -2048,10 +2048,10 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     }
 
     /// <summary>
-    /// A memory over part of an array becomes a span over it, which a receiver with only the array
-    /// overloads cannot take - Stream on .NET Framework, its memory overloads supplied by extensions.
-    /// When the call does not bind with the span and does with the array, offset and count, those
-    /// are passed instead.
+    /// A memory over part of an array would become a span over it. Where the receiver has an
+    /// overload taking the array, offset and count, those are passed instead: a receiver with only
+    /// the array overloads, as Stream on .NET Framework, cannot take the span, and one which has
+    /// both may implement the span overload by copying through an array.
     /// </summary>
     private InvocationExpressionSyntax PreferArrayOverload(InvocationExpressionSyntax node, InvocationExpressionSyntax invocation)
     {
@@ -2070,7 +2070,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
             && callee.ToString().EndsWith(".AsSpan", StringComparison.Ordinal));
 
-        if (index < 0 || Binds(invocation))
+        if (index < 0)
         {
             return invocation;
         }
@@ -2089,11 +2089,16 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
         var arrayCall = invocation.WithArgumentList(invocation.ArgumentList.WithArguments(SeparatedList<ArgumentSyntax>(items)));
 
-        return Binds(arrayCall) ? arrayCall : invocation;
-
         // Names the rewriter qualifies are single identifiers, which bind only once parsed again.
-        bool Binds(InvocationExpressionSyntax call)
-            => SemanticModel.GetSpeculativeSymbolInfo(node.SpanStart, ParseExpression(call.ToString()), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol;
+        var bound = SemanticModel.GetSpeculativeSymbolInfo(node.SpanStart, ParseExpression(arrayCall.ToString()), SpeculativeBindingOption.BindAsExpression).Symbol;
+
+        return bound is IMethodSymbol { Parameters: var parameters }
+            && parameters.Length > index + 2
+            && parameters[index] is { Type: IArrayTypeSymbol, IsParams: false }
+            && parameters[index + 1].Type.SpecialType is SpecialType.System_Int32
+            && parameters[index + 2].Type.SpecialType is SpecialType.System_Int32
+                ? arrayCall
+                : invocation;
 
         static bool IsArraySliceAsMemory(IMethodSymbol method)
             => (method.ReducedFrom ?? method) is
