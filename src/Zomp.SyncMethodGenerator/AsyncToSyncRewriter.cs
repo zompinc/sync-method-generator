@@ -109,9 +109,9 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         var curNode = node;
 
         ExtensionExprSymbol? GetExtensionExprSymbol(InvocationExpressionSyntax invocation)
-            => GetSymbol(invocation) is not IMethodSymbol
-            { IsExtensionMethod: true, ReturnType: { } returnType }
-            ? null : new(invocation, returnType);
+            => GetSymbol(invocation) is not IMethodSymbol { IsExtensionMethod: true, ReturnType: { } returnType }
+                ? null
+                : new(invocation, returnType);
 
         while (curNode is { WhenNotNull: { } whenNotNull })
         {
@@ -264,9 +264,10 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             { IsMemory: true }
             => (changeMemoryToSpan.Contains(symbol) || node.Parent is ParameterSyntax
                 || (node.Parent is VariableDeclarationSyntax && !IsInIterator(node)))
-                ? $"{System}.{ReplaceWithSpan(symbol)}" : null,
+                    ? $"{System}.{ReplaceWithSpan(symbol)}"
+                    : null,
             {
-                IsIAsyncEnumerableOrIAsyncEnumerator: true
+                IsIAsyncEnumerableOrIAsyncEnumerator: true,
             }
 
             => $"{System}.{Collections}.{Generic}.{RemoveAsync(symbol.Name)}",
@@ -446,7 +447,8 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             }
         }
 
-        return TypeAlreadyQualified(node.Type) ? @base
+        return TypeAlreadyQualified(node.Type)
+            ? @base
             : @base.WithAttributeLists(attributeLists).WithTriviaFrom(@base);
     }
 
@@ -491,8 +493,8 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         return GetSymbol(node) is IPropertySymbol property
             && property.Type is INamedTypeSymbol { IsMemory: true }
             && (changeMemoryToSpan.Contains(exprSymbol) || InitializedToMemory(node))
-            ? AppendSpan(@base)
-            : @base;
+                ? AppendSpan(@base)
+                : @base;
     }
 
     public override SyntaxNode? VisitUsingStatement(UsingStatementSyntax node)
@@ -1123,8 +1125,9 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             var nameColon = arg.NameColon?.Name.Identifier.ValueText;
 
-            var param = nameColon is not null ? parameters.Single(z => z.Name == nameColon)
-                : index < parameters.Length ? parameters[index] : null;
+            var param = nameColon is not null ? parameters.Single(z => z.Name == nameColon) :
+                        index < parameters.Length ? parameters[index] :
+                        null;
 
             return param is not null && ShouldRemoveType(param.Type);
         }
@@ -1775,8 +1778,8 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         BinaryExpressionSyntax be
             => GetDirectiveType(be.Left) == SyncOnlyDirectiveType.None
             && GetDirectiveType(be.Right) == SyncOnlyDirectiveType.None
-            ? SyncOnlyDirectiveType.None
-            : SyncOnlyDirectiveType.Invalid,
+                ? SyncOnlyDirectiveType.None
+                : SyncOnlyDirectiveType.Invalid,
         _ => SyncOnlyDirectiveType.None,
     };
 
@@ -2013,9 +2016,9 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
         var (enumerableMembers, queryableMembers) = linqMembers ??= SemanticModel.Compilation.GetLinqMembers();
 
-        return queryableMembers.Contains(newName) ? Global("System.Linq.Queryable")
-            : enumerableMembers.Contains(newName) ? Global("System.Linq.Enumerable")
-            : null;
+        return queryableMembers.Contains(newName) ? Global("System.Linq.Queryable") :
+               enumerableMembers.Contains(newName) ? Global("System.Linq.Enumerable") :
+               null;
     }
 
     private bool HasInstanceMethod(ExpressionSyntax receiver, string name)
@@ -2037,10 +2040,10 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             .LastOrDefault(static t => t.IsKind(SyntaxKind.EndOfLineTrivia));
         var brokenAfterOpenParen = lineBreak != default;
 
-        SyntaxToken[] newSeparators = arguments.Count < 1 ? []
-            : [brokenAfterOpenParen
-                ? Token(SyntaxKind.CommaToken).WithTrailingTrivia(lineBreak)
-                : Token(SyntaxKind.CommaToken).AppendSpace(), .. separators];
+        var firstSeparator = brokenAfterOpenParen
+            ? Token(SyntaxKind.CommaToken).WithTrailingTrivia(lineBreak)
+            : Token(SyntaxKind.CommaToken).AppendSpace();
+        SyntaxToken[] newSeparators = arguments.Count < 1 ? [] : [firstSeparator, .. separators];
 
         // The receiver becomes the first argument, so whatever separated it from the dot - a
         // line break in a chained call - would otherwise land between it and the comma which
@@ -2114,7 +2117,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             if (@interface.IsIProgress || @interface is
                 {
                     Name: IAsyncResult, IsGenericType: false,
-                    ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true }
+                    ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true },
                 })
             {
                 return !preserveProgress;
@@ -2180,7 +2183,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 {
                     if (directiveStack.IsSyncOnly is { } isStackSyncOnly)
                     {
-                        if (isStackSyncOnly ^ syncOnlyDirectiveType == SyncOnlyDirectiveType.SyncOnly)
+                        if (isStackSyncOnly ^ (syncOnlyDirectiveType == SyncOnlyDirectiveType.SyncOnly))
                         {
                             var d = ReportedDiagnostic.Create(InvalidNesting, trivia.GetLocation(), trivia.ToString());
                             diagnostics.Add(d);
@@ -2418,12 +2421,14 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     }
 
     private HashSet<string> MethodsWhichNeverReturn(SyntaxNode node)
-        => [.. node.DescendantNodes()
+        => [
+            .. node.DescendantNodes()
             .OfType<InvocationExpressionSyntax>()
             .Select(GetSymbol)
             .OfType<IMethodSymbol>()
             .Where(static m => m.GetAttributes().Any(static a => a.AttributeClass is { Name: "DoesNotReturnAttribute" }))
-            .Select(static m => m.Name)];
+            .Select(static m => m.Name),
+        ];
 
     /// <summary>
     /// Checks whether the <c>return</c> keyword must be dropped: <c>return InvocationAsync();</c>
@@ -2531,7 +2536,8 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 .WithCloseParenToken(syntax.CloseParenToken.AppendSpace());
         }
 
-        return ShouldRemoveArgument(result) ? null
+        return ShouldRemoveArgument(result)
+            ? null
             : (StatementSyntax)ExpressionStatement((ExpressionSyntax)Visit(result).WithoutTrivia());
     }
 

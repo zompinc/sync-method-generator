@@ -4,113 +4,6 @@ namespace Zomp.SyncMethodGenerator;
 
 internal static class Extensions
 {
-    extension(INamedTypeSymbol symbol)
-    {
-        public bool IsMemory => symbol is
-        {
-            Name: nameof(Memory<>) or nameof(ReadOnlyMemory<>), IsGenericType: true, TypeArguments: [{ }],
-            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true }
-        };
-
-        public bool IsMemoryOrNullableMemory => symbol.IsMemory || symbol is
-        {
-            Name: nameof(Nullable<>), IsGenericType: true, TypeArguments: [INamedTypeSymbol { IsMemory: true }],
-            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true }
-        };
-
-        public bool IsTaskOrValueTask => symbol is
-        {
-            Name: Task or ValueTask,
-            ContainingNamespace: { Name: Tasks, ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } }
-        };
-
-        public bool IsNonGenericTaskOrValueTask => symbol is
-        {
-            IsTaskOrValueTask: true, IsGenericType: false,
-        };
-
-        public bool IsValueTask => symbol is
-        {
-            Name: ValueTask,
-            ContainingNamespace: { Name: Tasks, ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } }
-        };
-
-        public bool IsNonGenericValueTask => symbol is
-        {
-            IsValueTask: true, IsGenericType: false,
-        };
-
-        public bool IsSystemFunc => symbol is
-        {
-            Name: Func, IsGenericType: true, TypeArguments: [{ }, ..],
-            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true }
-        };
-
-        public bool IsCancellationToken => symbol is
-        {
-            Name: CancellationToken, IsGenericType: false,
-            ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } }
-        };
-
-        public bool IsEnumeratorCancellationAttribute => symbol is
-        {
-            Name: EnumeratorCancellationAttribute, IsGenericType: false,
-            ContainingNamespace: { Name: CompilerServices, ContainingNamespace: { Name: Runtime, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } }
-        };
-
-        public bool IsIProgress => symbol is
-        {
-            Name: IProgress, IsGenericType: true,
-            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true }
-        };
-
-        public bool IsIAsyncEnumerableOrIAsyncEnumerator => symbol is
-        {
-            Name: IAsyncEnumerable or IAsyncEnumerator, IsGenericType: true,
-            ContainingNamespace: { Name: Generic, ContainingNamespace: { Name: Collections, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } }
-        };
-
-        public bool IsEnumerator => symbol is
-        {
-            Name: Enumerator, ContainingType:
-            {
-                IsGenericType: true, TypeArguments: [{ }],
-                ContainingNamespace: { Name: CompilerServices, ContainingNamespace: { Name: Runtime, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } }
-            }
-        };
-    }
-
-    extension(IMethodSymbol symbol)
-    {
-        public bool IsAsTask => symbol is
-        {
-            Name: AsTask, ContainingType:
-            {
-                Name: ValueTask,
-                ContainingNamespace: { Name: Tasks, ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } }
-            }
-        };
-
-        public bool IsTaskExtension => symbol.ReturnType is
-        {
-            Name: nameof(ConfiguredTaskAwaitable) or nameof(ConfiguredValueTaskAwaitable) or nameof(ConfiguredCancelableAsyncEnumerable<>) or nameof(ConfiguredAsyncDisposable),
-            ContainingNamespace: { Name: CompilerServices, ContainingNamespace: { Name: Runtime, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } }
-        };
-    }
-
-    extension(IPropertySymbol symbol)
-    {
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "False positive")]
-        public bool IsCancellationRequested => symbol is
-        {
-            Name: IsCancellationRequested, ContainingType:
-            {
-                Name: CancellationToken, IsGenericType: false,
-                ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } }
-            }
-        };
-    }
-
     // Namespace parts
     private const string Func = "Func";
     private const string System = "System";
@@ -135,6 +28,113 @@ internal static class Extensions
     private const string IsCancellationRequested = nameof(global::System.Threading.CancellationToken.IsCancellationRequested);
     private const string AsTask = nameof(global::System.Threading.Tasks.ValueTask.AsTask);
 
+    extension(INamedTypeSymbol symbol)
+    {
+        public bool IsMemory => symbol is
+        {
+            Name: nameof(Memory<>) or nameof(ReadOnlyMemory<>), IsGenericType: true, TypeArguments: [{ }],
+            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true },
+        };
+
+        public bool IsMemoryOrNullableMemory => symbol.IsMemory || symbol is
+        {
+            Name: nameof(Nullable<>), IsGenericType: true, TypeArguments: [INamedTypeSymbol { IsMemory: true }],
+            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true },
+        };
+
+        public bool IsTaskOrValueTask => symbol is
+        {
+            Name: Task or ValueTask,
+            ContainingNamespace: { Name: Tasks, ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } },
+        };
+
+        public bool IsNonGenericTaskOrValueTask => symbol is
+        {
+            IsTaskOrValueTask: true, IsGenericType: false,
+        };
+
+        public bool IsValueTask => symbol is
+        {
+            Name: ValueTask,
+            ContainingNamespace: { Name: Tasks, ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } },
+        };
+
+        public bool IsNonGenericValueTask => symbol is
+        {
+            IsValueTask: true, IsGenericType: false,
+        };
+
+        public bool IsSystemFunc => symbol is
+        {
+            Name: Func, IsGenericType: true, TypeArguments: [{ }, ..],
+            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true },
+        };
+
+        public bool IsCancellationToken => symbol is
+        {
+            Name: CancellationToken, IsGenericType: false,
+            ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } },
+        };
+
+        public bool IsEnumeratorCancellationAttribute => symbol is
+        {
+            Name: EnumeratorCancellationAttribute, IsGenericType: false,
+            ContainingNamespace: { Name: CompilerServices, ContainingNamespace: { Name: Runtime, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } },
+        };
+
+        public bool IsIProgress => symbol is
+        {
+            Name: IProgress, IsGenericType: true,
+            ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true },
+        };
+
+        public bool IsIAsyncEnumerableOrIAsyncEnumerator => symbol is
+        {
+            Name: IAsyncEnumerable or IAsyncEnumerator, IsGenericType: true,
+            ContainingNamespace: { Name: Generic, ContainingNamespace: { Name: Collections, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } },
+        };
+
+        public bool IsEnumerator => symbol is
+        {
+            Name: Enumerator, ContainingType:
+            {
+                IsGenericType: true, TypeArguments: [{ }],
+                ContainingNamespace: { Name: CompilerServices, ContainingNamespace: { Name: Runtime, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } },
+            },
+        };
+    }
+
+    extension(IMethodSymbol symbol)
+    {
+        public bool IsAsTask => symbol is
+        {
+            Name: AsTask, ContainingType:
+            {
+                Name: ValueTask,
+                ContainingNamespace: { Name: Tasks, ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } },
+            },
+        };
+
+        public bool IsTaskExtension => symbol.ReturnType is
+        {
+            Name: nameof(ConfiguredTaskAwaitable) or nameof(ConfiguredValueTaskAwaitable) or nameof(ConfiguredCancelableAsyncEnumerable<>) or nameof(ConfiguredAsyncDisposable),
+            ContainingNamespace: { Name: CompilerServices, ContainingNamespace: { Name: Runtime, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } } },
+        };
+    }
+
+    extension(IPropertySymbol symbol)
+    {
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822:Mark members as static", Justification = "False positive")]
+        public bool IsCancellationRequested => symbol is
+        {
+            Name: IsCancellationRequested, ContainingType:
+            {
+                Name: CancellationToken, IsGenericType: false,
+                ContainingNamespace: { Name: Threading, ContainingNamespace: { Name: System, ContainingNamespace.IsGlobalNamespace: true } },
+            },
+        };
+    }
+
     /// <summary>
     /// Gets array of indices that match a predicate.
     /// </summary>
@@ -143,9 +143,11 @@ internal static class Extensions
     /// <param name="predicate">The predicate.</param>
     /// <returns>Array of indices that match a predicate.</returns>
     internal static int[] GetIndices<T>(this IEnumerable<T> elements, Func<T, int, bool> predicate)
-    => [.. elements.Select((ps, i) => (ps, i))
+    => [
+        .. elements.Select((ps, i) => (ps, i))
         .Where((elem, i) => predicate(elem.ps, i))
-        .Select(t => t.i)];
+        .Select(t => t.i),
+    ];
 
     internal static int[] GetIndices<T>(this IEnumerable<T> elements, Func<T, bool> predicate)
         => elements.GetIndices((e, _) => predicate(e));

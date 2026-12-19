@@ -5,9 +5,6 @@ using System.Threading;
 
 namespace GenerationSandbox.Tests;
 
-/// <summary>
-/// Test class.
-/// </summary>
 public static partial class AsyncExtensions
 {
     /// <summary>
