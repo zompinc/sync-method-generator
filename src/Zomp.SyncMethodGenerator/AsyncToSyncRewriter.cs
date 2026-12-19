@@ -646,7 +646,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             && reducedFromExtensionMethod.ContainingType.GetMembers(instanceName).IsEmpty
             && HasInstanceMethod(originalReceiver, instanceName))
         {
-            return @base.WithExpression(memberAccess.WithName(IdentifierName(instanceName)));
+            return Rename(instanceName);
         }
 
         // Handle all other extension methods eg. arr.First()
@@ -696,7 +696,10 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             return @base;
         }
 
-        return newName is null ? @base : @base.WithExpression(memberAccess.WithName(IdentifierName(newName)));
+        return newName is null ? @base : Rename(newName);
+
+        InvocationExpressionSyntax Rename(string name)
+            => PreferArrayOverload(node, @base.WithExpression(memberAccess.WithName(IdentifierName(name))));
     }
 
     /// <inheritdoc/>
@@ -2019,6 +2022,63 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         return queryableMembers.Contains(newName) ? Global("System.Linq.Queryable") :
                enumerableMembers.Contains(newName) ? Global("System.Linq.Enumerable") :
                null;
+    }
+
+    /// <summary>
+    /// A memory over part of an array becomes a span over it, which a receiver with only the array
+    /// overloads cannot take - Stream on .NET Framework, its memory overloads supplied by extensions.
+    /// When the call does not bind with the span and does with the array, offset and count, those
+    /// are passed instead.
+    /// </summary>
+    private InvocationExpressionSyntax PreferArrayOverload(InvocationExpressionSyntax node, InvocationExpressionSyntax invocation)
+    {
+        if (!node.ArgumentList.Arguments.Any(a => GetSymbol(a.Expression) is IMethodSymbol method && IsArraySliceAsMemory(method)))
+        {
+            return invocation;
+        }
+
+        var arguments = invocation.ArgumentList.Arguments;
+
+        // Unwrapping the extension leaves the whole qualified name in one identifier.
+        var index = arguments.IndexOf(static a => a.Expression is InvocationExpressionSyntax
+        {
+            Expression: var callee,
+            ArgumentList.Arguments.Count: 3,
+        }
+            && callee.ToString().EndsWith(".AsSpan", StringComparison.Ordinal));
+
+        if (index < 0 || Binds(invocation))
+        {
+            return invocation;
+        }
+
+        var replaced = arguments[index];
+        var slice = ((InvocationExpressionSyntax)replaced.Expression).ArgumentList.Arguments;
+        List<ArgumentSyntax> parts = [.. slice];
+        parts[0] = parts[0].WithLeadingTrivia(replaced.GetLeadingTrivia());
+        parts[^1] = parts[^1].WithTrailingTrivia(replaced.GetTrailingTrivia());
+        var expanded = SeparatedList(parts, slice.GetSeparators());
+
+        var items = arguments.GetWithSeparators().ToList();
+        var at = items.IndexOf(replaced);
+        items.RemoveAt(at);
+        items.InsertRange(at, expanded.GetWithSeparators());
+
+        var arrayCall = invocation.WithArgumentList(invocation.ArgumentList.WithArguments(SeparatedList<ArgumentSyntax>(items)));
+
+        return Binds(arrayCall) ? arrayCall : invocation;
+
+        // Names the rewriter qualifies are single identifiers, which bind only once parsed again.
+        bool Binds(InvocationExpressionSyntax call)
+            => SemanticModel.GetSpeculativeSymbolInfo(node.SpanStart, ParseExpression(call.ToString()), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol;
+
+        static bool IsArraySliceAsMemory(IMethodSymbol method)
+            => (method.ReducedFrom ?? method) is
+            {
+                Name: "AsMemory",
+                ContainingType: { Name: "MemoryExtensions", ContainingNamespace.Name: "System" },
+                Parameters: [{ Type: IArrayTypeSymbol }, _, _],
+            };
     }
 
     private bool HasInstanceMethod(ExpressionSyntax receiver, string name)
