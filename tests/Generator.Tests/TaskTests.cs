@@ -84,4 +84,14 @@ static async Task<dynamic> ReadAsync(dynamic d)
     return payload;
 }
 """.Verify();
+
+    [Fact]
+    public Task ConfigureAwaitInConditional() => """
+var room = 1;
+var buffer = new byte[1];
+var single = room > 0 ? await Stream.Null.ReadAsync(buffer, 0, room, ct).ConfigureAwait(false) : 0;
+var broken = room > 0
+    ? await Stream.Null.ReadAsync(buffer, 0, room, ct).ConfigureAwait(false)
+    : 0;
+""".Verify(sourceType: SourceType.MethodBody);
 }
