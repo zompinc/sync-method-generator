@@ -1009,14 +1009,21 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     {
         var @base = (SwitchExpressionSyntax)base.VisitSwitchExpression(node)!;
 
-        if (!node.Arms.Any(static a => a.GetLeadingTrivia().Any(static t => t.IsDirective))
-            && !node.CloseBraceToken.LeadingTrivia.Any(static t => t.IsDirective))
+        static bool IsSyncOnlyIf(SyntaxTrivia t)
+            => t.GetStructure() is IfDirectiveTriviaSyntax { Condition: var condition }
+            && condition.DescendantNodesAndSelf().Any(static n => n is IdentifierNameSyntax { Identifier.ValueText: SyncOnly });
+
+        if (!node.Arms.Any(static a => a.GetLeadingTrivia().Any(IsSyncOnlyIf))
+            && !node.CloseBraceToken.LeadingTrivia.Any(IsSyncOnlyIf))
         {
             return @base;
         }
 
         var directiveStack = new DirectiveStack();
         var items = new List<SyntaxNodeOrToken>();
+
+        // Directives of dropped arms, which still pair with directives elsewhere.
+        var pending = new List<SyntaxTrivia>();
 
         // Returns the trivia which is not part of a SYNC_ONLY directive, after adding the arms
         // the SYNC_ONLY regions in it contain.
@@ -1028,12 +1035,24 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 var parsed = ParseExpression($"_ switch {{\n{text}\n}}") as SwitchExpressionSyntax;
                 foreach (var item in parsed?.Arms.GetWithSeparators() ?? default)
                 {
-                    if (item.IsNode && items.Count > 0 && items[^1].IsNode)
+                    var added = item;
+                    if (item.IsNode)
                     {
-                        items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
+                        if (items.Count > 0 && items[^1].IsNode)
+                        {
+                            items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
+                        }
+
+                        // The trivia before the SYNC_ONLY region stays before its first arm.
+                        if (pending.Count > 0 || kept.Count > 0)
+                        {
+                            added = item.WithLeadingTrivia(TriviaList([.. pending, .. kept, .. item.GetLeadingTrivia()]));
+                            pending.Clear();
+                            kept.Clear();
+                        }
                     }
 
-                    items.Add(item);
+                    items.Add(added);
                 }
             });
 
@@ -1047,6 +1066,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             // An arm of a !SYNC_ONLY region, or of the #else of a SYNC_ONLY one, is not synchronous.
             if (directiveStack.IsSyncOnly == false)
             {
+                pending.AddRange(kept.Where(static t => t.IsDirective));
                 continue;
             }
 
@@ -1055,7 +1075,8 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 items.Add(Token(SyntaxKind.CommaToken).WithTrailingTrivia(ElasticCarriageReturnLineFeed));
             }
 
-            items.Add(@base.Arms[i].WithLeadingTrivia(kept));
+            items.Add(@base.Arms[i].WithLeadingTrivia(TriviaList([.. pending, .. kept])));
+            pending.Clear();
             if (i < @base.Arms.SeparatorCount)
             {
                 items.Add(@base.Arms.GetSeparator(i));
@@ -1066,7 +1087,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
         return @base
             .WithArms(SeparatedList<SwitchExpressionArmSyntax>(items))
-            .WithCloseBraceToken(@base.CloseBraceToken.WithLeadingTrivia(closeBraceTrivia));
+            .WithCloseBraceToken(@base.CloseBraceToken.WithLeadingTrivia(TriviaList([.. pending, .. closeBraceTrivia])));
     }
 
     public override SyntaxNode? VisitArgumentList(ArgumentListSyntax node)
@@ -2172,7 +2193,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             if (trivia.IsKind(SyntaxKind.ElseDirectiveTrivia))
             {
-                if (ifDirectives.Count > 0 && !ifDirectives.Peek())
+                if (ifDirectives.Count == 0 || !ifDirectives.Peek())
                 {
                     triviaList.Add(trivia);
                     continue;
@@ -2203,7 +2224,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
             if (trivia.IsKind(SyntaxKind.ElifDirectiveTrivia))
             {
-                if (!ifDirectives.Peek())
+                if (ifDirectives.Count == 0 || !ifDirectives.Peek())
                 {
                     triviaList.Add(trivia);
                 }
