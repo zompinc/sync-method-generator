@@ -38,6 +38,38 @@ private async Task ReadAsMemoryAsync(Stream stream, byte[] sampleBytes, Cancella
     => await stream.ReadAsync(sampleBytes.AsMemory(0, 123), ct).ConfigureAwait(false);
 """.Verify();
 
+    // A receiver with only the array overloads, as Stream on .NET Framework, its Memory
+    // overloads supplied by extensions: the span the argument becomes has nothing to bind to.
+    [Fact]
+    public Task MemoryToArrayOverload() => """
+namespace Test;
+
+public class Sink
+{
+    public int Read(byte[] buffer, int offset, int count) => 0;
+
+    public void Write(byte[] buffer, int offset, int count) { }
+}
+
+public static class SinkExtensions
+{
+    public static ValueTask<int> ReadAsync(this Sink sink, Memory<byte> buffer, CancellationToken ct = default) => default;
+
+    public static ValueTask WriteAsync(this Sink sink, ReadOnlyMemory<byte> buffer, CancellationToken ct = default) => default;
+}
+
+public partial class Class
+{
+    [CreateSyncVersion]
+    public async Task<int> CopyAsync(Sink sink, byte[] bytes, int count, CancellationToken ct)
+    {
+        var read = await sink.ReadAsync(bytes.AsMemory(0, count), ct).ConfigureAwait(false);
+        await sink.WriteAsync(bytes.AsMemory(0, read), ct).ConfigureAwait(false);
+        return read;
+    }
+}
+""".Verify(sourceType: SourceType.Full);
+
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
