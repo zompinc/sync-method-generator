@@ -525,7 +525,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 ArgumentList.Arguments.Count: 1,
             };
 
-            return awaitedConfigureAwait && unbound is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax rewritten }
+            return awaitedConfigureAwait && unbound is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax } rewritten
                 ? KeepExpressionBeforeDot(rewritten)
                 : unbound;
         }
@@ -626,7 +626,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         // Handle .ConfigureAwait(), .WithCancellationToken() and return the part in front of it
         if (methodSymbol is { IsTaskExtension: true, Name: not (MoveNextAsync or DisposeAsync) })
         {
-            return KeepExpressionBeforeDot(memberAccess);
+            return KeepExpressionBeforeDot(@base);
         }
 
         // Handle members of an extension block eg. entry.WriteToFile()
@@ -686,7 +686,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 }
                 else if (specialMethod == SpecialMethod.Drop)
                 {
-                    return KeepExpressionBeforeDot(memberAccess);
+                    return KeepExpressionBeforeDot(@base);
                 }
             }
         }
@@ -1406,20 +1406,43 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     /// longer there. When that is only whitespace - a line break before a chained
     /// <c>ConfigureAwait</c>, say - it goes with the call, rather than being left in front of
     /// whichever token now follows. Anything else was written by a person about the expression
-    /// which remains, so all of it is kept, including the whitespace which spaces it.
+    /// which remains, so all of it is kept, including the whitespace which spaces it. What
+    /// followed the call - the space or line break before the colon of a conditional, say - still
+    /// separates what is kept from whatever follows, so it is kept too.
     /// </remarks>
-    /// <param name="memberAccess">The member access to drop the member from.</param>
+    /// <param name="invocation">The invocation of a member access to drop the member from.</param>
     /// <returns>The expression in front of the dot.</returns>
-    private static ExpressionSyntax KeepExpressionBeforeDot(MemberAccessExpressionSyntax memberAccess)
+    private static ExpressionSyntax KeepExpressionBeforeDot(InvocationExpressionSyntax invocation)
     {
+        var memberAccess = (MemberAccessExpressionSyntax)invocation.Expression;
         var surrounding = TriviaList([.. memberAccess.Expression.GetTrailingTrivia(), .. memberAccess.OperatorToken.LeadingTrivia]);
 
         var isOnlySpacing = surrounding.All(static t
             => t.IsKind(SyntaxKind.WhitespaceTrivia) || t.IsKind(SyntaxKind.EndOfLineTrivia));
 
-        return isOnlySpacing
+        var kept = isOnlySpacing
             ? memberAccess.Expression.WithoutTrailingTrivia()
             : memberAccess.Expression.WithTrailingTrivia(surrounding);
+
+        List<SyntaxTrivia> trailing = [.. kept.GetTrailingTrivia()];
+        List<SyntaxTrivia> following = [.. invocation.GetTrailingTrivia()];
+
+        if (following is [{ RawKind: (int)SyntaxKind.EndOfLineTrivia }, ..])
+        {
+            // The indentation which stood in front of the dropped member would end a line, and a
+            // line which a directive already ends needs no second break.
+            while (trailing is [.., { RawKind: (int)SyntaxKind.WhitespaceTrivia }])
+            {
+                trailing.RemoveAt(trailing.Count - 1);
+            }
+
+            if (trailing is [.., var last] && (last.IsKind(SyntaxKind.EndOfLineTrivia) || last.IsDirective))
+            {
+                following.RemoveAt(0);
+            }
+        }
+
+        return kept.WithTrailingTrivia(TriviaList([.. trailing, .. following]));
     }
 
     private static void ProcessSyncOnlyEntries<TNode>(KeyValuePair<int, Operation>[] entries, ref SeparatedSyntaxList<TNode> separatedItems, ref bool removeTrailingEndIf, Func<StatementSyntax, TNode?> createNewListItem)
