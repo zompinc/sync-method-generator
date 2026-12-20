@@ -879,7 +879,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
 
         var originalName = @base.Identifier.Text;
-        var newName = RemoveAsync(originalName);
+        var newName = SyncName(originalName);
 
         // A method which returned a task returns nothing once it is synchronized, so whatever
         // its documentation said about the task it returned no longer describes anything. The
@@ -1658,6 +1658,14 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     private static string RemoveAsync(string original)
         => Regex.Replace(original, "Async", string.Empty);
 
+    /// <summary>
+    /// Gets the name of the synchronous version of a method: without its trailing Async, as
+    /// calls to it are renamed, or without every Async when it has none to drop, as
+    /// GetAsyncEnumerator becomes GetEnumerator.
+    /// </summary>
+    private static string SyncName(string name)
+        => TryStripAsync(name, out var stripped) ? stripped : RemoveAsync(name);
+
     private static bool HasSyncMethod(IMethodSymbol ms)
         => ms.Name.EndsWith("Async", StringComparison.Ordinal)
         && ms.ContainingType is { } type
@@ -2154,7 +2162,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         var newList = SeparatedList([@as, .. newArguments], newSeparators);
 
         var newName = reducedFrom.Name;
-        newName = changeMemoryToSpan ? ReplaceWithSpan(reducedFrom) : RemoveAsync(newName);
+        newName = changeMemoryToSpan ? ReplaceWithSpan(reducedFrom) : SyncName(newName);
 
         var fullyQualifiedName = $"{SyncQueryableContainer(containingType, newName) ?? FullyQualifiedName(containingType)}.{newName}";
 
