@@ -16,6 +16,17 @@ await delAsync();
 """.Verify(sourceType: SourceType.MethodBody);
 
     [Fact]
+    public Task AsyncSimpleLambda() => """
+Func<int, Task<int>> delAsync = async x => await Task.FromResult(x);
+var result = await delAsync(1);
+""".Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
+    public Task DropCompletedTaskFromSimpleLambda()
+        => "Func<int, Task> delAsync = async x => await Task.CompletedTask;"
+        .Verify(sourceType: SourceType.MethodBody);
+
+    [Fact]
     public Task FuncToActionInParameter() => """
 [CreateSyncVersion]
 async Task MethodAsync(Func<int, Task> bar)

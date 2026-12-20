@@ -1208,17 +1208,11 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     }
 
     public override SyntaxNode? VisitParenthesizedLambdaExpression(ParenthesizedLambdaExpressionSyntax node)
-    {
-        var @base = (ParenthesizedLambdaExpressionSyntax)base.VisitParenthesizedLambdaExpression(node)!;
-        if (node.ExpressionBody is { } expr && ShouldRemoveArgument(expr))
-        {
-            @base = @base
-                .WithExpressionBody(null)
-                .WithBody(CreateEmptyBody());
-        }
+        => RewriteLambda(node, (LambdaExpressionSyntax)base.VisitParenthesizedLambdaExpression(node)!);
 
-        return @base.WithModifiers(StripAsyncModifier(@base.Modifiers)).WithTriviaFrom(@base);
-    }
+    /// <inheritdoc/>
+    public override SyntaxNode? VisitSimpleLambdaExpression(SimpleLambdaExpressionSyntax node)
+        => RewriteLambda(node, (LambdaExpressionSyntax)base.VisitSimpleLambdaExpression(node)!);
 
     /// <inheritdoc/>
     public override SyntaxNode? VisitWhileStatement(WhileStatementSyntax node)
@@ -2213,6 +2207,18 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
 
         return (namedSymbol.IsIProgress && !preserveProgress) || (isArgument ? namedSymbol.IsCancellationToken : namedSymbol.IsCancellationToken && !preserveCancellationToken);
+    }
+
+    private LambdaExpressionSyntax RewriteLambda(LambdaExpressionSyntax node, LambdaExpressionSyntax @base)
+    {
+        if (node.ExpressionBody is { } expr && ShouldRemoveArgument(expr))
+        {
+            @base = @base
+                .WithExpressionBody(null)
+                .WithBody(CreateEmptyBody());
+        }
+
+        return @base.WithModifiers(StripAsyncModifier(@base.Modifiers)).WithTriviaFrom(@base);
     }
 
     private bool ShouldRemoveArgument(ISymbol symbol, bool isNegated = false) => symbol switch
