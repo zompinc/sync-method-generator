@@ -50,6 +50,14 @@ internal static class DiagnosticMessages
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
+    internal static readonly DiagnosticDescriptor AwaitedStoredTask = new(
+        id: "ZSMGEN007",
+        title: "Awaited task is not waited for once synchronized",
+        messageFormat: $"'{{0}}' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if {AsyncToSyncRewriter.SyncOnly} region.",
+        category: Usage,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
     private const string Preprocessor = "Preprocessor";
 
     private const string Usage = "Usage";

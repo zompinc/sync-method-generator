@@ -624,7 +624,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
 
         // Handle .ConfigureAwait(), .WithCancellationToken() and return the part in front of it
-        if (methodSymbol is { IsTaskExtension: true, Name: not (MoveNextAsync or DisposeAsync) })
+        if (ConfiguresAwait(methodSymbol))
         {
             return KeepExpressionBeforeDot(@base);
         }
@@ -705,6 +705,11 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     /// <inheritdoc/>
     public override SyntaxNode? VisitAwaitExpression(AwaitExpressionSyntax node)
     {
+        if (IsStoredTask(node.Expression))
+        {
+            diagnostics.Add(ReportedDiagnostic.Create(AwaitedStoredTask, node.GetLocation(), node.Expression.ToString()));
+        }
+
         var @base = (AwaitExpressionSyntax)base.VisitAwaitExpression(node)!;
 
         return @base.Expression.WithTriviaFrom(@base);
@@ -1666,6 +1671,13 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
     private static string SyncName(string name)
         => TryStripAsync(name, out var stripped) ? stripped : RemoveAsync(name);
 
+    /// <summary>
+    /// Gets a value indicating whether a method configures how the task it is called on is
+    /// awaited, as ConfigureAwait does, rather than starting an operation of its own.
+    /// </summary>
+    private static bool ConfiguresAwait(IMethodSymbol method)
+        => method is { IsTaskExtension: true, Name: not (MoveNextAsync or DisposeAsync) };
+
     private static bool HasSyncMethod(IMethodSymbol ms)
         => ms.Name.EndsWith("Async", StringComparison.Ordinal)
         && ms.ContainingType is { } type
@@ -2228,6 +2240,20 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
         return @base.WithModifiers(StripAsyncModifier(@base.Modifiers)).WithTriviaFrom(@base);
     }
+
+    /// <summary>
+    /// Gets a value indicating whether an awaited expression is a task held somewhere rather
+    /// than one a call returns: a call has a synchronous counterpart to wait instead, a held
+    /// task has nothing, so dropping its await leaves the synchronized method not waiting.
+    /// </summary>
+    private bool IsStoredTask(ExpressionSyntax awaited) => RemoveParentheses(awaited) switch
+    {
+        InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: var receiver } } invocation
+            when GetSymbol(invocation) is IMethodSymbol method && ConfiguresAwait(method) => IsStoredTask(receiver),
+        IdentifierNameSyntax or MemberAccessExpressionSyntax or ElementAccessExpressionSyntax
+            => GetSymbol(awaited) is not IPropertySymbol { IsStatic: true, Name: "CompletedTask" },
+        _ => false,
+    };
 
     private bool ShouldRemoveArgument(ISymbol symbol, bool isNegated = false) => symbol switch
     {
