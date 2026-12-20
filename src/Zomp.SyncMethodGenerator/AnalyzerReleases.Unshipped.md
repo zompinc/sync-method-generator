@@ -11,3 +11,4 @@ ZSMGEN003 | Preprocessor | Error | DiagnosticMessages
 ZSMGEN004 | Usage | Error | DiagnosticMessages
 ZSMGEN005 | Usage | Error | DiagnosticMessages
 ZSMGEN006 | Usage | Warning | DiagnosticMessages
+ZSMGEN007 | Usage | Warning | DiagnosticMessages

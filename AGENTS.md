@@ -111,7 +111,7 @@ src/Zomp.SyncMethodGenerator/          Generator (netstandard2.0)
   AsyncToSyncRewriter.cs               Async to sync rules, on top of CloningRewriter
   SourceGenerationHelper.cs            Attribute definitions
   Extensions.cs                        Type-checking extensions on INamedTypeSymbol
-  DiagnosticMessages.cs                ZSMGEN001-006 diagnostic descriptors
+  DiagnosticMessages.cs                ZSMGEN001-007 diagnostic descriptors
   Helpers/                             CompilationExtensions, LoopExitWalker
   Properties/                          Assembly attributes
   tools/                               MSBuild props/targets shipped in the NuGet package
@@ -240,6 +240,7 @@ it: check out the test commit alone and watch it fail.
 | ZSMGEN004 | `Task.WhenAll` or `Task.WhenAny` has no sync equivalent |
 | ZSMGEN005 | Overloads produce the same signature once synchronized  |
 | ZSMGEN006 | Synchronized loop never ends (warning)                  |
+| ZSMGEN007 | Awaited task is not a call, so is not waited (warning)  |
 
 A new descriptor must also be listed in `AnalyzerReleases.Unshipped.md`, or
 `RS2000` fails the build. An error severity diagnostic suppresses the generated

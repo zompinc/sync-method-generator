@@ -1,0 +1,46 @@
+﻿{
+  Diagnostics: [
+    {
+      Location: : (10,8)-(10,40),
+      Message: 'task.ConfigureAwait(false)' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+      Severity: Warning,
+      WarningLevel: 1,
+      Descriptor: {
+        Id: ZSMGEN007,
+        Title: Awaited task is not waited for once synchronized,
+        MessageFormat: '{0}' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+        Category: Usage,
+        DefaultSeverity: Warning,
+        IsEnabledByDefault: true
+      }
+    },
+    {
+      Location: : (11,8)-(11,22),
+      Message: 'tasks[0]' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+      Severity: Warning,
+      WarningLevel: 1,
+      Descriptor: {
+        Id: ZSMGEN007,
+        Title: Awaited task is not waited for once synchronized,
+        MessageFormat: '{0}' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+        Category: Usage,
+        DefaultSeverity: Warning,
+        IsEnabledByDefault: true
+      }
+    },
+    {
+      Location: : (12,26)-(12,40),
+      Message: 'tcs.Task' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+      Severity: Warning,
+      WarningLevel: 1,
+      Descriptor: {
+        Id: ZSMGEN007,
+        Title: Awaited task is not waited for once synchronized,
+        MessageFormat: '{0}' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+        Category: Usage,
+        DefaultSeverity: Warning,
+        IsEnabledByDefault: true
+      }
+    }
+  ]
+}

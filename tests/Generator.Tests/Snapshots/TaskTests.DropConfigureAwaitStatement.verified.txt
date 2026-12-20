@@ -1,0 +1,18 @@
+﻿{
+  Diagnostics: [
+    {
+      Location: : (6,8)-(6,40),
+      Message: 'task.ConfigureAwait(false)' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+      Severity: Warning,
+      WarningLevel: 1,
+      Descriptor: {
+        Id: ZSMGEN007,
+        Title: Awaited task is not waited for once synchronized,
+        MessageFormat: '{0}' is not waited for once synchronized: only an awaited call has a synchronous equivalent. Provide a synchronous implementation in an #if SYNC_ONLY region.,
+        Category: Usage,
+        DefaultSeverity: Warning,
+        IsEnabledByDefault: true
+      }
+    }
+  ]
+}
