@@ -55,6 +55,32 @@ private void Foo() { }
 """.Verify();
 
     [Fact]
+    public Task ReportAwaitedTaskProperty() => """
+[CreateSyncVersion]
+public async Task WaitAsync(TaskCompletionSource<int> tcs)
+{
+    await tcs.Task;
+    Console.WriteLine("after");
+}
+""".Verify();
+
+    [Fact]
+    public Task ReportEveryAwaitedStoredTask() => """
+TaskCompletionSource<int> tcs = new();
+Task task = Task.CompletedTask;
+Task[] tasks = [];
+
+[CreateSyncVersion]
+public async Task MethodAsync()
+{
+    await task.ConfigureAwait(false);
+    await tasks[0];
+    Console.WriteLine(await tcs.Task);
+    await Task.CompletedTask;
+}
+""".Verify();
+
+    [Fact]
     public Task ReportWhenAny() => """
 [CreateSyncVersion]
 public async Task MethodAsync()
