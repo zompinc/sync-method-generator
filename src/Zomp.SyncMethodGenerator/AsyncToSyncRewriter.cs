@@ -341,13 +341,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         var ds = new DirectiveStack();
         bool IsValidParameter(ParameterSyntax ps, int i)
         {
-            var leading = ps.GetLeadingTrivia();
-            var extra = ProcessTrivia(leading, ds);
-            if (extra.AdditionalStatements.Count > 0)
-            {
-                modifications.Add(i, new List<StatementSyntax>(extra.AdditionalStatements));
-                modifications.Add(i + 1, true);
-            }
+            AddSyncOnlyStatements(modifications, i, ps.GetLeadingTrivia(), ds);
 
             if (SemanticModel.GetDeclaredSymbol(ps) is not { } symbol)
             {
@@ -379,12 +373,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             newParams = newParams.Replace(newParams[^1], newParams[^1].WithTrailingTrivia(trailing));
         }
 
-        var entries
-            = modifications.OrderByDescending(z => z.Key).ToArray();
-
-        var removeTrailingEndIf = false;
-
-        ProcessSyncOnlyEntries(entries, ref newParams, ref removeTrailingEndIf, extraParameter =>
+        var removeTrailingEndIf = ProcessSyncOnlyEntries(modifications, ref newParams, extraParameter =>
         {
             if (extraParameter is not LocalDeclarationStatementSyntax declaration)
             {
@@ -399,7 +388,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
         if (removeTrailingEndIf)
         {
-            newNode = newNode.WithCloseParenToken(newNode.CloseParenToken.WithLeadingTrivia(RemoveFirstEndIf(newNode.CloseParenToken.LeadingTrivia)));
+            newNode = newNode.WithCloseParenToken(RemoveFirstEndIf(newNode.CloseParenToken));
         }
 
         return newNode;
@@ -957,9 +946,9 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         {
             var leading = l.OpenBracketToken.LeadingTrivia;
             if (ProcessSyncOnlyAttributes(leading, new())
-                is { Attributes.Count: > 0 } additionalAttributes2)
+                is { Items.Count: > 0 } additionalAttributes2)
             {
-                attrLists.AddRange(additionalAttributes2.Attributes);
+                attrLists.AddRange(additionalAttributes2.Items);
             }
 
             if (l.Attributes.Count > 0)
@@ -971,9 +960,9 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         var nonEmptyAttributes = List(attrLists);
         if (node.Modifiers is [var first, ..]
             && ProcessSyncOnlyAttributes(first.LeadingTrivia, new())
-            is { Attributes.Count: > 0 } additionalAttributes)
+            is { Items.Count: > 0 } additionalAttributes)
         {
-            nonEmptyAttributes = List(nonEmptyAttributes.Union(additionalAttributes.Attributes));
+            nonEmptyAttributes = List(nonEmptyAttributes.Union(additionalAttributes.Items));
             var m = TokenList([first.WithLeadingTrivia(additionalAttributes.LeadingTrivia), .. @base.Modifiers.Skip(1)]);
             @base = @base.WithModifiers(m);
         }
@@ -1115,14 +1104,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         {
             var byExpression = ShouldRemoveArgument(arg.Expression);
 
-            var leading = arg.GetLeadingTrivia();
-            var extra = ProcessTrivia(leading, ds);
-
-            if (extra is { AdditionalStatements.Count: > 0 })
-            {
-                modifications.Add(index, new List<StatementSyntax>(extra.AdditionalStatements));
-                modifications.Add(index + 1, true);
-            }
+            AddSyncOnlyStatements(modifications, index, arg.GetLeadingTrivia(), ds);
 
             if (byExpression || nullableParameters is not { } parameters)
             {
@@ -1143,13 +1125,9 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         var @base = (ArgumentListSyntax)base.VisitArgumentList(node)!;
         var invalid = node.Arguments.GetIndices(ShouldRemoveArgumentLocal);
 
-        var entries = modifications.OrderByDescending(z => z.Key).ToArray();
-
         var newParams = RemoveAtRange(@base.Arguments, invalid);
 
-        var removeTrailingEndIf = false;
-
-        ProcessSyncOnlyEntries(entries, ref newParams, ref removeTrailingEndIf, extraParameter =>
+        var removeTrailingEndIf = ProcessSyncOnlyEntries(modifications, ref newParams, extraParameter =>
         {
             return extraParameter is ExpressionStatementSyntax ess ? Argument(ess.Expression) : null;
         });
@@ -1158,7 +1136,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
         if (removeTrailingEndIf)
         {
-            retval = retval.WithCloseParenToken(retval.CloseParenToken.WithLeadingTrivia(RemoveFirstEndIf(retval.CloseParenToken.LeadingTrivia)));
+            retval = retval.WithCloseParenToken(RemoveFirstEndIf(retval.CloseParenToken));
         }
 
         if (invalid.Contains(node.Arguments.Count - 1))
@@ -1252,38 +1230,7 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                     .WithTrailingTrivia(variable.Identifier.TrailingTrivia).WithInitializer(variable.Initializer));
             }
 
-            var typeArgs = namedTypeSymbol.TypeArguments;
-
-            if (ConvertFuncToAction(@base.Declaration.Type, namedTypeSymbol) is { } newTypeSyntax2)
-            {
-                newTypeSyntax = newTypeSyntax2;
-            }
-
-            if (typeArgs[^1] is INamedTypeSymbol { IsNonGenericTaskOrValueTask: true } named
-                && @base.Declaration.Type is GenericNameSyntax gns)
-            {
-                var newType = Global("System.Action");
-
-                var list = new List<TypeSyntax>();
-                if (typeArgs.Length > 1)
-                {
-                    for (var i = 0; i < typeArgs.Length - 1; i++)
-                    {
-                        list.Add(Qualify(typeArgs[i]));
-                    }
-
-                    var originalSeparators = gns.TypeArgumentList.Arguments.GetSeparators();
-
-                    var separatedList = SeparatedList(list, originalSeparators);
-                    newTypeSyntax = GenericName(Identifier(newType), TypeArgumentList(separatedList));
-                }
-                else
-                {
-                    newTypeSyntax = IdentifierName(newType);
-                }
-
-                newTypeSyntax = newTypeSyntax.WithTriviaFrom(node.Declaration.Type);
-            }
+            newTypeSyntax = ConvertFuncToAction(@base.Declaration.Type, namedTypeSymbol)?.WithTriviaFrom(node.Declaration.Type);
 
             separatedVariableNames = SeparatedList(newVariableNames, node.Declaration.Variables.GetSeparators());
         }
@@ -1444,10 +1391,12 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         return kept.WithTrailingTrivia(TriviaList([.. trailing, .. following]));
     }
 
-    private static void ProcessSyncOnlyEntries<TNode>(KeyValuePair<int, Operation>[] entries, ref SeparatedSyntaxList<TNode> separatedItems, ref bool removeTrailingEndIf, Func<StatementSyntax, TNode?> createNewListItem)
+    /// <returns>Whether the <c>#endif</c> to drop is before the closing token, after every item.</returns>
+    private static bool ProcessSyncOnlyEntries<TNode>(Dictionary<int, Operation> modifications, ref SeparatedSyntaxList<TNode> separatedItems, Func<StatementSyntax, TNode?> createNewListItem)
         where TNode : SyntaxNode
     {
-        foreach (var extraParameterGroup in entries)
+        var removeTrailingEndIf = false;
+        foreach (var extraParameterGroup in modifications.OrderByDescending(z => z.Key))
         {
             var index = extraParameterGroup.Key;
 
@@ -1482,7 +1431,12 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 separatedItems = separatedItems.Insert(index, pRemoveEndIf);
             }
         }
+
+        return removeTrailingEndIf;
     }
+
+    private static SyntaxToken RemoveFirstEndIf(SyntaxToken token)
+        => token.WithLeadingTrivia(RemoveFirstEndIf(token.LeadingTrivia));
 
     /// <summary>
     /// Drops the documentation of parameters which were removed, working on the comment text
@@ -1721,16 +1675,15 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
 
     private static SyntaxList<TNode> RemoveAtRange<TNode>(SyntaxList<TNode> list, IEnumerable<int> indices)
         where TNode : SyntaxNode
-    {
-        var newContent = list;
+        => RemoveAtRange(list, indices, (l, i) => l.RemoveAt(i));
 
-        foreach (var z in indices.OrderByDescending(z => z))
-        {
-            newContent = newContent.RemoveAt(z);
-        }
+    private static SeparatedSyntaxList<TNode> RemoveAtRange<TNode>(SeparatedSyntaxList<TNode> list, IEnumerable<int> indices)
+        where TNode : SyntaxNode
+        => RemoveAtRange(list, indices, (l, i) => l.RemoveAt(i));
 
-        return newContent;
-    }
+    // SyntaxList and SeparatedSyntaxList share no interface with RemoveAt, so it is passed in.
+    private static TList RemoveAtRange<TList>(TList list, IEnumerable<int> indices, Func<TList, int, TList> removeAt)
+        => indices.OrderByDescending(i => i).Aggregate(list, removeAt);
 
     private static List<SyntaxToken> RemoveSeparators(List<SyntaxToken> separators, int[] indicesToRemove)
     {
@@ -1747,18 +1700,6 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
 
         return newSep;
-    }
-
-    private static SeparatedSyntaxList<TNode> RemoveAtRange<TNode>(SeparatedSyntaxList<TNode> list, IEnumerable<int> indices)
-        where TNode : SyntaxNode
-    {
-        var newContent = list;
-        foreach (var z in indices.OrderByDescending(z => z))
-        {
-            newContent = newContent.RemoveAt(z);
-        }
-
-        return newContent;
     }
 
     private static List<INamedTypeSymbol> GetInterfaces(ITypeSymbol symbol)
@@ -2278,14 +2219,23 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
                 ? replacement
                 : @base;
 
-    private void ProcessTrivia(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack, List<SyntaxTrivia> triviaList, Action<MemberDeclarationSyntax> process)
-        => ProcessDirectives(syntaxTriviaList, directiveStack, triviaList, text =>
-        {
-            foreach (var m in ParseCompilationUnit(text).Members)
-            {
-                process(m);
-            }
-        });
+    /// <summary>
+    /// Collects what the members of type <typeparamref name="TMember"/> in the
+    /// <c>SYNC_ONLY</c> regions of the trivia contribute, and the trivia left once those
+    /// regions are gone.
+    /// </summary>
+    private SyncOnlyItems<TItem> CollectSyncOnly<TMember, TItem>(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack, Func<TMember, List<SyntaxTrivia>, IEnumerable<TItem>> select)
+        where TMember : MemberDeclarationSyntax
+        where TItem : SyntaxNode
+    {
+        var items = new List<TItem>();
+        var triviaList = new List<SyntaxTrivia>();
+
+        ProcessDirectives(syntaxTriviaList, directiveStack, triviaList, text =>
+            items.AddRange(ParseCompilationUnit(text).Members.OfType<TMember>().SelectMany(m => select(m, triviaList))));
+
+        return new(List(items), triviaList);
+    }
 
     private void ProcessDirectives(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack, List<SyntaxTrivia> triviaList, Action<string> processSyncOnlyText)
     {
@@ -2391,18 +2341,9 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         }
     }
 
-    private ExtraNodeInfo ProcessTrivia(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack)
-    {
-        var statements = new List<StatementSyntax>();
-        var triviaList = new List<SyntaxTrivia>();
-
-        ProcessTrivia(syntaxTriviaList, directiveStack, triviaList, (m) =>
+    private SyncOnlyItems<StatementSyntax> ProcessTrivia(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack)
+        => CollectSyncOnly<GlobalStatementSyntax, StatementSyntax>(syntaxTriviaList, directiveStack, (gs, triviaList) =>
         {
-            if (m is not GlobalStatementSyntax gs)
-            {
-                return;
-            }
-
             var statement = gs.Statement;
             if (triviaList.Count > 0)
             {
@@ -2412,32 +2353,24 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
             }
 
             // Cannot Visit(gs.Statement) because the parsed syntax node is not within the syntax tree.
-            statements.Add(statement);
+            return [statement];
         });
 
-        return new(List(statements), triviaList);
-    }
-
-    private SyncOnlyAttributeContext ProcessSyncOnlyAttributes(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack)
+    /// <summary>
+    /// Records the statements of a <c>SYNC_ONLY</c> region before the parameter or argument at
+    /// <paramref name="index"/>, to replace it, and that the next one loses its <c>#endif</c>.
+    /// </summary>
+    private void AddSyncOnlyStatements(Dictionary<int, Operation> modifications, int index, SyntaxTriviaList leading, DirectiveStack directiveStack)
     {
-        var attributes = new List<AttributeListSyntax>();
-        var triviaList = new List<SyntaxTrivia>();
-
-        ProcessTrivia(syntaxTriviaList, directiveStack, triviaList, (m) =>
+        if (ProcessTrivia(leading, directiveStack).Items is { Count: > 0 } statements)
         {
-            if (m is not IncompleteMemberSyntax ims)
-            {
-                return;
-            }
-
-            foreach (var o in ims.AttributeLists)
-            {
-                attributes.Add(o);
-            }
-        });
-
-        return new(List(attributes), triviaList);
+            modifications.Add(index, new List<StatementSyntax>(statements));
+            modifications.Add(index + 1, true);
+        }
     }
+
+    private SyncOnlyItems<AttributeListSyntax> ProcessSyncOnlyAttributes(SyntaxTriviaList syntaxTriviaList, DirectiveStack directiveStack)
+        => CollectSyncOnly<IncompleteMemberSyntax, AttributeListSyntax>(syntaxTriviaList, directiveStack, (ims, _) => ims.AttributeLists);
 
     private bool IsEnumeratorCancellationAttribute(AttributeSyntax attributeSyntax)
     {
@@ -2729,9 +2662,8 @@ internal sealed class AsyncToSyncRewriter(SemanticModel semanticModel, bool disa
         public bool? IsSyncOnly { get; set; }
     }
 
-    private sealed record SyncOnlyAttributeContext(SyntaxList<AttributeListSyntax> Attributes, IList<SyntaxTrivia> LeadingTrivia);
-
-    private sealed record ExtraNodeInfo(SyntaxList<StatementSyntax> AdditionalStatements, IList<SyntaxTrivia> LeadingTrivia);
+    private sealed record SyncOnlyItems<TItem>(SyntaxList<TItem> Items, IList<SyntaxTrivia> LeadingTrivia)
+        where TItem : SyntaxNode;
 
     private sealed record ExtensionExprSymbol(InvocationExpressionSyntax InvocationExpression, ITypeSymbol ReturnType);
 
